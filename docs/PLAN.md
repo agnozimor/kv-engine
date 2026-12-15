@@ -9,8 +9,8 @@ Rule: a day is finished when its "Done when" line is true and CI is green.
 - [x] GoogleTest via `FetchContent`; tests wired into `ctest` — already exists
 - [x] CMake options `ENABLE_ASAN`, `ENABLE_UBSAN`, `ENABLE_TSAN` — already exist
 - [x] `.clang-format` and `.clang-tidy`
-- [ ] GitHub Actions: gcc + clang on Ubuntu, Debug + Release, running `ctest`; separate ASan+UBSan job
-- [ ] `docs/DESIGN.md` (one page): API, key/value types, error model, what "durable" will mean
+- [x] GitHub Actions: gcc + clang on Ubuntu, Debug + Release, running `ctest`; separate ASan+UBSan job
+- [x] `docs/DESIGN.md` (one page): API, key/value types, error model, what "durable" will mean
 - [x] API: `put(std::string_view key, std::string_view value)`, `get(key) -> std::optional<std::string>`, `remove(key) -> bool`, `size()`
 **Done when:** tests pass in CI on both compilers, and DESIGN.md is committed.
 
