@@ -8,9 +8,10 @@
 - docs/DESIGN.md: API, key/value types, error model, durability promises.
 - GitHub Actions: gcc/clang × Debug/Release, plus an ASan+UBSan job.
 - Local: gcc Debug, clang Release, and clang ASan+UBSan all green.
+- CI run for b67a6b3 green: gcc/clang × Debug/Release, plus ASan+UBSan. **Day 1 done.**
 
 **Blocked**
-- `gh` CLI isn't installed locally, so CI results are checked on the GitHub web UI.
+- Nothing. (`gh` isn't installed locally; CI status is read from the public GitHub API.)
 
 **Next (Day 2)**
 - HashTable (separate chaining, power-of-two buckets, resize at 0.75), differential test vs
