@@ -11,7 +11,7 @@ Rule: a day is finished when its "Done when" line is true and CI is green.
 - [x] `.clang-format` and `.clang-tidy`
 - [ ] GitHub Actions: gcc + clang on Ubuntu, Debug + Release, running `ctest`; separate ASan+UBSan job
 - [ ] `docs/DESIGN.md` (one page): API, key/value types, error model, what "durable" will mean
-- [ ] API: `put(std::string_view key, std::string_view value)`, `get(key) -> std::optional<std::string>`, `remove(key) -> bool`, `size()`
+- [x] API: `put(std::string_view key, std::string_view value)`, `get(key) -> std::optional<std::string>`, `remove(key) -> bool`, `size()`
 **Done when:** tests pass in CI on both compilers, and DESIGN.md is committed.
 
 ## Day 2 · Wed Dec 16 · Hash table, thread-safe engine, first benchmark

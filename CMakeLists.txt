@@ -36,9 +36,10 @@ endif()
 add_library(kv_warnings INTERFACE)
 target_compile_options(kv_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
-# --- The kv library (header-only for now; gets real .cpp files in Week 2) ---
-add_library(kv INTERFACE)
-target_include_directories(kv INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# --- The kv library ---
+add_library(kv STATIC src/engine.cpp)
+target_include_directories(kv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(kv PRIVATE kv_warnings)
 
 # --- GoogleTest, downloaded at configure time ---
 include(FetchContent)

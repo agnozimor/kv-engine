@@ -1,4 +1,4 @@
-add_executable(kv_tests placeholder_test.cpp)
+add_executable(kv_tests engine_api_test.cpp)
 target_link_libraries(kv_tests PRIVATE kv kv_warnings GTest::gtest_main)
 
 include(GoogleTest)
