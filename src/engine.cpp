@@ -1,22 +1,33 @@
 #include "kv/engine.h"
 
+#include <utility>
+
 namespace kv {
 
 void Engine::put(std::string_view key, std::string_view value) {
-    map_.insert_or_assign(std::string(key), std::string(value));
+    // Build the owned copy before taking the lock, so the allocation and
+    // memcpy don't lengthen the critical section; the table then moves it in.
+    std::string owned(value);
+    std::lock_guard lock(mu_);
+    table_.put(key, std::move(owned));
 }
 
 std::optional<std::string> Engine::get(std::string_view key) const {
-    // Temporary std::string for lookup; Day 2's HashTable will look up by view.
-    auto it = map_.find(std::string(key));
-    if (it == map_.end()) {
-        return std::nullopt;
+    std::lock_guard lock(mu_);
+    if (const std::string* v = table_.get(key)) {
+        return *v;  // copy while locked; the pointer is unsafe once we unlock
     }
-    return it->second;
+    return std::nullopt;
 }
 
-bool Engine::remove(std::string_view key) { return map_.erase(std::string(key)) > 0; }
+bool Engine::remove(std::string_view key) {
+    std::lock_guard lock(mu_);
+    return table_.erase(key);
+}
 
-std::size_t Engine::size() const noexcept { return map_.size(); }
+std::size_t Engine::size() const {
+    std::lock_guard lock(mu_);
+    return table_.size();
+}
 
 }  // namespace kv

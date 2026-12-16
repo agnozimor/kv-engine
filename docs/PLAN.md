@@ -24,7 +24,7 @@ Hash table
 - [x] Differential test: 100,000 random ops (fixed seed) vs `std::unordered_map`, compare after every op, 5 seeds
 - [x] ASan + UBSan locally and in CI
 Engine
-- [ ] `Engine` wraps table behind one `std::mutex`
+- [x] `Engine` wraps table behind one `std::mutex`
 - [ ] Second variant with `std::shared_mutex`; both behind a template or flag
 - [ ] Concurrency tests: 8 threads disjoint keys; 8 threads on 100 shared keys; final state matches a model (loop 20–50 times)
 - [ ] TSan job in CI

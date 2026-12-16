@@ -1,19 +1,22 @@
 #pragma once
 
 #include <cstddef>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
+
+#include "kv/hash_table.h"
 
 namespace kv {
 
-// In-memory key-value store. Keys and values are arbitrary byte strings
-// (embedded '\0' allowed). Callers pass views in; get() returns an owned copy
-// so the result stays valid after later writes.
+// Thread-safe in-memory key-value store. Keys and values are arbitrary byte
+// strings (embedded '\0' allowed). Callers pass views in; get() returns an
+// owned copy, made while the lock is held, so the result stays valid after
+// other threads write.
 //
-// Day 1: backed by std::unordered_map. Day 2 replaces it with kv::HashTable
-// and adds locking; the public API stays the same.
+// Every operation takes one std::mutex: simple and correct, but readers block
+// each other too.
 class Engine {
 public:
     // Inserts or overwrites.
@@ -25,10 +28,12 @@ public:
     // Returns true if the key existed and was removed.
     bool remove(std::string_view key);
 
-    [[nodiscard]] std::size_t size() const noexcept;
+    // Not noexcept: locking a mutex can throw std::system_error.
+    [[nodiscard]] std::size_t size() const;
 
 private:
-    std::unordered_map<std::string, std::string> map_;
+    mutable std::mutex mu_;  // mutable: const reads still need to lock
+    HashTable table_;
 };
 
 }  // namespace kv
