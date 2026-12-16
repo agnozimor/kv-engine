@@ -16,11 +16,11 @@ Rule: a day is finished when its "Done when" line is true and CI is green.
 
 ## Day 2 · Wed Dec 16 · Hash table, thread-safe engine, first benchmark
 Hash table
-- [ ] `HashTable`: separate chaining, power-of-two buckets, resize at load factor 0.75
-- [ ] `put`, `get`, `erase`, `size`, plus `for_each` (needed for snapshots later)
-- [ ] Move semantics for values; no copies on lookup via `std::string_view`
-- [ ] Unit tests: insert, overwrite, delete missing key, empty key/value, 1 MB value, binary bytes incl. `\0`
-- [ ] Resize test: 100,000 keys, all still readable
+- [x] `HashTable`: separate chaining, power-of-two buckets, resize at load factor 0.75
+- [x] `put`, `get`, `erase`, `size`, plus `for_each` (needed for snapshots later)
+- [x] Move semantics for values; no copies on lookup via `std::string_view`
+- [x] Unit tests: insert, overwrite, delete missing key, empty key/value, 1 MB value, binary bytes incl. `\0`
+- [x] Resize test: 100,000 keys, all still readable
 - [ ] Differential test: 100,000 random ops (fixed seed) vs `std::unordered_map`, compare after every op, 5 seeds
 - [ ] ASan + UBSan locally and in CI
 Engine
