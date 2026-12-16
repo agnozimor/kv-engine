@@ -21,7 +21,7 @@ Hash table
 - [x] Move semantics for values; no copies on lookup via `std::string_view`
 - [x] Unit tests: insert, overwrite, delete missing key, empty key/value, 1 MB value, binary bytes incl. `\0`
 - [x] Resize test: 100,000 keys, all still readable
-- [ ] Differential test: 100,000 random ops (fixed seed) vs `std::unordered_map`, compare after every op, 5 seeds
+- [x] Differential test: 100,000 random ops (fixed seed) vs `std::unordered_map`, compare after every op, 5 seeds
 - [ ] ASan + UBSan locally and in CI
 Engine
 - [ ] `Engine` wraps table behind one `std::mutex`
