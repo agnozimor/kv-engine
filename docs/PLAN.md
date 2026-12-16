@@ -39,7 +39,7 @@ Log format
 - [x] Layout: `crc32 (u32) | type (u8: PUT/DELETE) | key_len (u32) | val_len (u32) | key | value`, little-endian, CRC over everything after the CRC field
 - [x] `encode(record) -> bytes`, `decode(bytes) -> std::optional<Record>` (empty on short/corrupt)
 - [x] Tests: round-trip, flipped bit fails CRC, truncated returns empty, zero-length key/value
-- [ ] `LogWriter` appending records with flush policy (`None`, `Flush`, `Fsync`)
+- [x] `LogWriter` appending records with flush policy (`None`, `Flush`, `Fsync`)
 WAL
 - [ ] `Engine::open(path, options)` creates/opens the log
 - [ ] Write path: append to log, then apply to memory, both under the lock

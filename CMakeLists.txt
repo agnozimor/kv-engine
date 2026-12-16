@@ -37,7 +37,7 @@ add_library(kv_warnings INTERFACE)
 target_compile_options(kv_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
 # --- The kv library ---
-add_library(kv STATIC src/engine.cpp src/hash_table.cpp src/log_format.cpp)
+add_library(kv STATIC src/engine.cpp src/hash_table.cpp src/log_format.cpp src/log_writer.cpp)
 target_include_directories(kv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(kv PRIVATE kv_warnings)
 
