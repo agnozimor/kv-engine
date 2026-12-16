@@ -38,6 +38,13 @@ public:
     // flush() plus fdatasync(): everything appended so far survives power loss.
     void sync();
 
+    // fdatasync() only: makes durable what flush() already handed to the OS.
+    // Unlike the other members it may run concurrently with append() on
+    // another thread, since it only reads the descriptor (which never changes
+    // while the writer is alive). Lets the Periodic flusher sync without
+    // holding the log lock.
+    void sync_written() const;
+
     // Bytes appended over the file's lifetime, buffered ones included.
     [[nodiscard]] std::uint64_t size() const noexcept { return size_; }
     [[nodiscard]] FlushPolicy policy() const noexcept { return policy_; }

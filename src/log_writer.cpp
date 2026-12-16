@@ -101,6 +101,10 @@ void LogWriter::flush() {
 
 void LogWriter::sync() {
     flush();
+    sync_written();
+}
+
+void LogWriter::sync_written() const {
     // fdatasync skips metadata that isn't needed to read the data back
     // (such as mtime), but does persist a size change from appending.
     if (::fdatasync(fd_) != 0) {

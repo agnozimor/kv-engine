@@ -1,9 +1,12 @@
 // Multi-threaded tests for both Engine lock variants. Run them repeatedly
 // (--gtest_repeat=50) and under TSan: a race may only show up once in many runs.
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <latch>
 #include <optional>
 #include <random>
@@ -137,3 +140,49 @@ TYPED_TEST(EngineConcurrency, SharedKeys) {
 }
 
 }  // namespace
+
+// Writers race with the Periodic flusher thread (which syncs without holding
+// the log lock). Afterwards a reopen must reproduce the live engine exactly.
+TYPED_TEST(EngineConcurrency, PeriodicFlusherWithWriters) {
+    namespace fs = std::filesystem;
+    using namespace std::chrono_literals;
+    constexpr int kOpsPerThread = 2'000;
+    const fs::path dir = fs::temp_directory_path() /
+                         ("kv_conc_periodic_" + std::to_string(::getpid()) + "_" +
+                          ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::unordered_map<std::string, std::optional<std::string>> live;
+    {
+        auto engine = TypeParam::open(
+            dir / "log", {.durability = kv::Durability::Periodic, .sync_interval = 1ms});
+        std::latch start(kThreads);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&, t] {
+                std::mt19937 rng(static_cast<unsigned>(t + 100));
+                start.arrive_and_wait();
+                for (int i = 0; i < kOpsPerThread; ++i) {
+                    const std::string key = "k" + std::to_string(rng() % 100);  // shared keys
+                    if (rng() % 4 != 0) {
+                        engine->put(key, std::to_string(t) + ":" + std::to_string(i));
+                    } else {
+                        engine->remove(key);
+                    }
+                }
+            });
+        }
+        for (auto& th : threads) {
+            th.join();
+        }
+        for (int k = 0; k < 100; ++k) {
+            const std::string key = "k" + std::to_string(k);
+            live[key] = engine->get(key);
+        }
+    }
+    auto reopened = TypeParam::open(dir / "log");
+    for (const auto& [key, value] : live) {
+        EXPECT_EQ(reopened->get(key), value) << key;
+    }
+    fs::remove_all(dir);
+}

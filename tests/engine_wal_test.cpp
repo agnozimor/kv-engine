@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "kv/engine.h"
@@ -85,4 +87,59 @@ TYPED_TEST(EngineWal, WritesAreLoggedInOrder) {
 
 TYPED_TEST(EngineWal, OpenFailureThrows) {
     EXPECT_THROW((void)TypeParam::open(this->dir_ / "no-such-dir" / "log"), std::system_error);
+}
+
+TYPED_TEST(EngineWal, PeriodicSyncsInBackgroundOnlyWhenThereIsNewData) {
+    using namespace std::chrono_literals;
+    auto e = TypeParam::open(this->log(),
+                             {.durability = kv::Durability::Periodic, .sync_interval = 2ms});
+    std::this_thread::sleep_for(30ms);
+    EXPECT_EQ(e->background_syncs(), 0U);  // idle: nothing to sync
+
+    e->put("a", "1");
+    EXPECT_EQ(this->records().size(), 1U);  // in the page cache right away
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (e->background_syncs() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+    }
+    EXPECT_GE(e->background_syncs(), 1U);
+}
+
+TYPED_TEST(EngineWal, DestructorStopsFlusherPromptly) {
+    using namespace std::chrono_literals;
+    auto e = TypeParam::open(this->log(),
+                             {.durability = kv::Durability::Periodic, .sync_interval = 10s});
+    e->put("k", "v");
+    const auto t0 = std::chrono::steady_clock::now();
+    e.reset();  // must not wait out the 10 s interval
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, 2s);
+    auto again = TypeParam::open(this->log());
+    EXPECT_EQ(again->get("k"), "v");
+}
+
+TYPED_TEST(EngineWal, PeriodicRecoversLikeOtherModes) {
+    using namespace std::chrono_literals;
+    {
+        auto e = TypeParam::open(this->log(),
+                                 {.durability = kv::Durability::Periodic, .sync_interval = 1ms});
+        for (int i = 0; i < 2000; ++i) {
+            e->put("k" + std::to_string(i % 300), std::to_string(i));
+            if (i % 7 == 0) {
+                e->remove("k" + std::to_string((i * 13) % 300));
+            }
+        }
+    }
+    // Replay the same ops into a reference in-memory engine.
+    kv::Engine ref;
+    for (int i = 0; i < 2000; ++i) {
+        ref.put("k" + std::to_string(i % 300), std::to_string(i));
+        if (i % 7 == 0) {
+            ref.remove("k" + std::to_string((i * 13) % 300));
+        }
+    }
+    auto e = TypeParam::open(this->log());
+    ASSERT_EQ(e->size(), ref.size());
+    for (int k = 0; k < 300; ++k) {
+        EXPECT_EQ(e->get("k" + std::to_string(k)), ref.get("k" + std::to_string(k)));
+    }
 }

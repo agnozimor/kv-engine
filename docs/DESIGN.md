@@ -95,12 +95,13 @@ random moment (0–30 ms), reopens the log, and checks that every acked key is
 present and that nothing past "last acked + 1" appears. That one record may be
 in the log before its ack reaches the pipe. ctest runs 200 runs per mode.
 
-Results on the dev VM (200 runs each, ~3,100 acked puts per run):
+Results on the dev VM (200 runs each, ~3,000–8,000 acked puts per run):
 
 | Mode | Failed runs | Acked writes lost |
 |---|---|---|
 | `EveryWrite` | 0 | 0 |
 | `None` | 0 | 0 |
+| `Periodic` (100 ms) | 0 | 0 |
 
 - `None` loses nothing on `kill -9`, as designed: each `put` has `write()`n its
   record into the kernel page cache before returning, and the page cache
@@ -118,5 +119,52 @@ Results on the dev VM (200 runs each, ~3,100 acked puts per run):
   (`/tmp` is tmpfs here, where fsync is a no-op. The crash test therefore runs
   in its working directory.)
 
-Log format, recovery and compaction details are added here as
-they are built (Days 3–4).
+## Log format (Day 3)
+One file, append-only. Each record, little-endian:
+
+```
+crc32 (u32) | type (u8: 1=PUT, 2=DELETE) | key_len (u32) | val_len (u32) | key | value
+```
+
+- The CRC-32 (IEEE, same as zlib) covers everything after the CRC field, so
+  a flipped bit in the type, the lengths or the payload is caught.
+- The 13-byte header comes before the payload, so a reader knows a record's
+  full length before reading it. A corrupt length that points past the end
+  of the file is rejected without allocating.
+- A DELETE has `val_len = 0`.
+
+## Recovery rules (Day 3)
+1. `open` reads the log from offset 0 and decodes records one after another.
+2. Each valid record is applied in order: PUT inserts or overwrites, DELETE erases.
+3. At the first record that is short (torn write) or fails its CRC or type
+   check, replay **stops**. Nothing after it is trusted, even if later bytes
+   happen to look valid, because the order of writes matters.
+4. The file is truncated to the end of the last good record and fsynced, so
+   new appends follow valid data and the cut survives another crash.
+5. `recovery_stats()` reports records applied, bytes kept and truncated, and
+   the time taken.
+
+So a corrupt byte in the *middle* of the file also loses every later record.
+Detecting that is guaranteed; repairing it is not (see "Not guaranteed" above).
+
+## Durability modes (Day 3)
+| Mode | What `put`/`remove` does before returning | LogWriter policy |
+|---|---|---|
+| `None` | `write()` the record (into the page cache) | `Flush` |
+| `EveryWrite` | `write()` then `fdatasync()` | `Fsync` |
+| `Periodic` | `write()`; a background thread `fdatasync`s every `sync_interval` (default 100 ms) | `Flush` |
+
+- `fdatasync` is `fsync` minus metadata that isn't needed to read the data
+  back (such as mtime). Appending changes the file size, which it does persist.
+- The `Periodic` flusher is a `std::jthread`. It takes only the log lock, and
+  only to read how much has been written. The `fdatasync` itself runs with no
+  lock held, so writers aren't stalled while the disk flushes. It skips the
+  sync when nothing new was written.
+- If a background `fdatasync` fails, the flusher stops and stores the error.
+  The next `put`/`remove` throws it. After a failed fsync the kernel may have
+  dropped the dirty pages, so carrying on silently could lose acked data.
+- **Clean shutdown:** the destructor stops the flusher (waking it at once via
+  its `stop_token`), then fdatasyncs the log in every mode. Everything acked
+  before destruction is then durable.
+
+Sharding and compaction details are added here on Day 4.

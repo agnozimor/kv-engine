@@ -55,8 +55,8 @@ Crash test
 - [x] Loop 200 times with random delays
 - [x] Repeat with `None` durability; document losses (page cache survives process kill, not power loss)
 Durability modes
-- [ ] `Durability::None | EveryWrite | Periodic(ms)` with background flusher for `Periodic`; clean shutdown in destructor
-- [ ] DESIGN.md: log format and recovery rules
+- [x] `Durability::None | EveryWrite | Periodic(ms)` with background flusher for `Periodic`; clean shutdown in destructor
+- [x] DESIGN.md: log format and recovery rules
 **Done when:** 200 kill-and-recover runs pass with `EveryWrite`; all earlier tests pass under ASan and TSan.
 
 ## Day 4 · Fri Dec 18 · Sharding and compaction

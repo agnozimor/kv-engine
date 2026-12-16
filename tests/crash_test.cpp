@@ -9,7 +9,7 @@
 //   2. nothing else appears, except possibly k(acked): that write can reach
 //      the log just before the kill and before its ack reaches the pipe.
 //
-// Usage: crash_test [--runs=N] [--durability=every|none] [--engine=mutex|shared]
+// Usage: crash_test [--runs=N] [--durability=every|none|periodic] [--engine=mutex|shared]
 //                   [--max-delay-ms=M] [--seed=S]
 #include <poll.h>
 #include <sys/types.h>
@@ -226,8 +226,11 @@ int run_all(const Options& o) {
         "crash_test engine=%s durability=%s runs=%d seed=%llu: %d failed; acked puts per run "
         "min=%llu avg=%llu max=%llu; runs with an unacked write recovered=%d; runs with a "
         "torn tail truncated=%d\n",
-        o.engine.c_str(), o.durability == kv::Durability::EveryWrite ? "every" : "none", o.runs,
-        static_cast<unsigned long long>(o.seed), failures,
+        o.engine.c_str(),
+        o.durability == kv::Durability::EveryWrite ? "every"
+        : o.durability == kv::Durability::None     ? "none"
+                                                   : "periodic",
+        o.runs, static_cast<unsigned long long>(o.seed), failures,
         static_cast<unsigned long long>(min_acked),
         static_cast<unsigned long long>(o.runs > 0 ? sum_acked / static_cast<unsigned>(o.runs) : 0),
         static_cast<unsigned long long>(max_acked), extras, torn);
@@ -256,6 +259,8 @@ int main(int argc, char** argv) {
                 o.durability = kv::Durability::EveryWrite;
             } else if (v == "none") {
                 o.durability = kv::Durability::None;
+            } else if (v == "periodic") {
+                o.durability = kv::Durability::Periodic;
             } else {
                 std::fprintf(stderr, "bad --durability\n");
                 return 2;
