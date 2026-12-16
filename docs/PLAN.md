@@ -45,10 +45,10 @@ WAL
 - [x] Write path: append to log, then apply to memory, both under the lock
 - [x] Lock order rule in DESIGN.md: data lock first, log lock second, never reverse
 Recovery
-- [ ] On open: read records in order, check CRC, apply
-- [ ] Stop at first short/corrupt record (torn tail); truncate file to last good offset
-- [ ] Log recovery stats: records applied, bytes truncated, time
-- [ ] Tests: N ops → destroy → reopen → compare with model; deletes replay; empty file; tail truncated by 1, 5, 13 bytes; corrupted byte mid-file
+- [x] On open: read records in order, check CRC, apply
+- [x] Stop at first short/corrupt record (torn tail); truncate file to last good offset
+- [x] Log recovery stats: records applied, bytes truncated, time
+- [x] Tests: N ops → destroy → reopen → compare with model; deletes replay; empty file; tail truncated by 1, 5, 13 bytes; corrupted byte mid-file
 Crash test
 - [ ] Integration binary: parent `fork`s child writing `k0, k1, …` with `Fsync`, printing each acknowledged index to a pipe
 - [ ] Parent sends `SIGKILL` at random moment, reopens, checks every acked key present and nothing unwritten appears

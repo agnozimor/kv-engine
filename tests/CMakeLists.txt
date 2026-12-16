@@ -6,6 +6,7 @@ add_executable(kv_tests
   log_format_test.cpp
   log_writer_test.cpp
   engine_wal_test.cpp
+  recovery_test.cpp
 )
 target_link_libraries(kv_tests PRIVATE kv kv_warnings GTest::gtest_main)
 

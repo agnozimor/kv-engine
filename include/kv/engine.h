@@ -11,6 +11,7 @@
 
 #include "kv/hash_table.h"
 #include "kv/log_writer.h"
+#include "kv/recovery.h"
 
 namespace kv {
 
@@ -40,7 +41,8 @@ public:
     BasicEngine() = default;
 
     // Engine backed by a write-ahead log at `path`, created if missing.
-    // Throws std::system_error if the log can't be opened.
+    // An existing log is replayed first; a torn or corrupt tail is truncated
+    // (see recovery_stats()). Throws std::system_error on I/O errors.
     [[nodiscard]] static std::unique_ptr<BasicEngine> open(const std::filesystem::path& path,
                                                            Options options = {});
 
@@ -58,6 +60,9 @@ public:
     // Not noexcept: locking a mutex can throw std::system_error.
     [[nodiscard]] std::size_t size() const;
 
+    // What open() found in the log. All zeros for an in-memory engine.
+    [[nodiscard]] const RecoveryStats& recovery_stats() const noexcept { return recovery_; }
+
 private:
     // Lock order: mu_ (data) first, then log_mu_ (log); never the reverse.
     // With one data lock log_mu_ is redundant for put/remove, but it is what
@@ -66,6 +71,7 @@ private:
     HashTable table_;
     std::mutex log_mu_;
     std::optional<LogWriter> log_;  // empty for an in-memory engine
+    RecoveryStats recovery_;
 };
 
 using Engine = BasicEngine<std::mutex>;

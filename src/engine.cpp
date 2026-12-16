@@ -35,6 +35,8 @@ std::unique_ptr<BasicEngine<Mutex>> BasicEngine<Mutex>::open(const std::filesyst
                                                              Options options) {
     // On the heap: the engine holds mutexes, so it can't be moved or returned by value.
     auto e = std::make_unique<BasicEngine>();
+    // Single-threaded here: nobody else can see `e` yet, so no locks.
+    e->recovery_ = recover(path, e->table_);
     e->log_.emplace(path, policy_for(options.durability));
     return e;
 }
