@@ -50,10 +50,10 @@ Recovery
 - [x] Log recovery stats: records applied, bytes truncated, time
 - [x] Tests: N ops → destroy → reopen → compare with model; deletes replay; empty file; tail truncated by 1, 5, 13 bytes; corrupted byte mid-file
 Crash test
-- [ ] Integration binary: parent `fork`s child writing `k0, k1, …` with `Fsync`, printing each acknowledged index to a pipe
-- [ ] Parent sends `SIGKILL` at random moment, reopens, checks every acked key present and nothing unwritten appears
-- [ ] Loop 200 times with random delays
-- [ ] Repeat with `None` durability; document losses (page cache survives process kill, not power loss)
+- [x] Integration binary: parent `fork`s child writing `k0, k1, …` with `Fsync`, printing each acknowledged index to a pipe
+- [x] Parent sends `SIGKILL` at random moment, reopens, checks every acked key present and nothing unwritten appears
+- [x] Loop 200 times with random delays
+- [x] Repeat with `None` durability; document losses (page cache survives process kill, not power loss)
 Durability modes
 - [ ] `Durability::None | EveryWrite | Periodic(ms)` with background flusher for `Periodic`; clean shutdown in destructor
 - [ ] DESIGN.md: log format and recovery rules

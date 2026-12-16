@@ -12,3 +12,10 @@ target_link_libraries(kv_tests PRIVATE kv kv_warnings GTest::gtest_main)
 
 include(GoogleTest)
 gtest_discover_tests(kv_tests)
+
+# Kill-and-recover integration test: a standalone binary, not a gtest.
+add_executable(crash_test crash_test.cpp)
+target_link_libraries(crash_test PRIVATE kv kv_warnings)
+add_test(NAME crash_every_mutex COMMAND crash_test --runs=200 --durability=every --engine=mutex)
+add_test(NAME crash_none_mutex COMMAND crash_test --runs=200 --durability=none --engine=mutex)
+add_test(NAME crash_every_shared COMMAND crash_test --runs=50 --durability=every --engine=shared)

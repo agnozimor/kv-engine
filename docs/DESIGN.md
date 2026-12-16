@@ -88,5 +88,35 @@ on the durability mode:
 - `remove` of an absent key returns `false` and logs nothing.
 - Readers never touch the log.
 
+## Crash test (Day 3)
+`tests/crash_test` forks a child that writes `k0, k1, …` and reports each
+acknowledged index through a pipe. The parent kills it with `SIGKILL` at a
+random moment (0–30 ms), reopens the log, and checks that every acked key is
+present and that nothing past "last acked + 1" appears. That one record may be
+in the log before its ack reaches the pipe. ctest runs 200 runs per mode.
+
+Results on the dev VM (200 runs each, ~3,100 acked puts per run):
+
+| Mode | Failed runs | Acked writes lost |
+|---|---|---|
+| `EveryWrite` | 0 | 0 |
+| `None` | 0 | 0 |
+
+- `None` loses nothing on `kill -9`, as designed: each `put` has `write()`n its
+  record into the kernel page cache before returning, and the page cache
+  belongs to the OS, not the process. It would lose recent writes on power loss
+  or an OS crash, which this test can't simulate.
+- Buffering in the process (`FlushPolicy::None`) is *not* safe against
+  `kill -9`. With `Durability::None` temporarily mapped to it, 19 of 20 runs
+  lost acked keys. That shows the test catches real loss.
+- Torn tails are rare under `SIGKILL`. The signal takes effect between
+  syscalls, so a single `write()` is never half-done. Truncation matters for
+  power loss and for records split across several writes.
+- `fdatasync` costs ~5 µs on this VM's ext4 disk, too fast for a real flush.
+  The virtual disk most likely acknowledges flushes from the host's cache, so
+  on this VM `EveryWrite`'s power-loss promise depends on the hypervisor.
+  (`/tmp` is tmpfs here, where fsync is a no-op. The crash test therefore runs
+  in its working directory.)
+
 Log format, recovery and compaction details are added here as
 they are built (Days 3–4).
