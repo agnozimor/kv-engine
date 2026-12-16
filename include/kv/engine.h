@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 
@@ -15,9 +16,12 @@ namespace kv {
 // owned copy, made while the lock is held, so the result stays valid after
 // other threads write.
 //
-// Every operation takes one std::mutex: simple and correct, but readers block
-// each other too.
-class Engine {
+// The lock type is a template parameter:
+//   Engine       = BasicEngine<std::mutex>         one lock for everything
+//   SharedEngine = BasicEngine<std::shared_mutex>  readers share, writers exclusive
+// Only these two are instantiated (in engine.cpp).
+template <class Mutex>
+class BasicEngine {
 public:
     // Inserts or overwrites.
     void put(std::string_view key, std::string_view value);
@@ -32,8 +36,14 @@ public:
     [[nodiscard]] std::size_t size() const;
 
 private:
-    mutable std::mutex mu_;  // mutable: const reads still need to lock
+    mutable Mutex mu_;  // mutable: const reads still need to lock
     HashTable table_;
 };
+
+using Engine = BasicEngine<std::mutex>;
+using SharedEngine = BasicEngine<std::shared_mutex>;
+
+extern template class BasicEngine<std::mutex>;
+extern template class BasicEngine<std::shared_mutex>;
 
 }  // namespace kv

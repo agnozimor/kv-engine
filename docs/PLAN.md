@@ -25,7 +25,7 @@ Hash table
 - [x] ASan + UBSan locally and in CI
 Engine
 - [x] `Engine` wraps table behind one `std::mutex`
-- [ ] Second variant with `std::shared_mutex`; both behind a template or flag
+- [x] Second variant with `std::shared_mutex`; both behind a template or flag
 - [ ] Concurrency tests: 8 threads disjoint keys; 8 threads on 100 shared keys; final state matches a model (loop 20–50 times)
 - [ ] TSan job in CI
 Benchmark
