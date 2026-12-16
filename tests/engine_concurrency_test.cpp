@@ -1,0 +1,139 @@
+// Multi-threaded tests for both Engine lock variants. Run them repeatedly
+// (--gtest_repeat=50) and under TSan: a race may only show up once in many runs.
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <latch>
+#include <optional>
+#include <random>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include "kv/engine.h"
+
+namespace {
+
+constexpr int kThreads = 8;
+
+template <class E>
+class EngineConcurrency : public ::testing::Test {};
+using EngineTypes = ::testing::Types<kv::Engine, kv::SharedEngine>;
+TYPED_TEST_SUITE(EngineConcurrency, EngineTypes);
+
+// Each thread owns its own key range, so the final state is fully determined:
+// it must equal the union of every thread's private model.
+TYPED_TEST(EngineConcurrency, DisjointKeys) {
+    constexpr int kOpsPerThread = 5'000;
+    constexpr int kKeysPerThread = 500;
+    TypeParam engine;
+    std::array<std::unordered_map<std::string, std::string>, kThreads> models;
+    std::latch start(kThreads);  // release all threads at once to maximise overlap
+
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            auto& model = models[static_cast<std::size_t>(t)];
+            std::mt19937 rng(static_cast<unsigned>(t + 1));
+            start.arrive_and_wait();
+            for (int i = 0; i < kOpsPerThread; ++i) {
+                const std::string key =
+                    "t" + std::to_string(t) + "-" + std::to_string(rng() % kKeysPerThread);
+                if (rng() % 4 != 0) {
+                    const std::string value = std::to_string(i);
+                    engine.put(key, value);
+                    model[key] = value;
+                } else {
+                    const bool removed = engine.remove(key);
+                    EXPECT_EQ(removed, model.erase(key) > 0);
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    std::size_t expected_size = 0;
+    for (const auto& model : models) {
+        expected_size += model.size();
+        for (const auto& [k, v] : model) {
+            EXPECT_EQ(engine.get(k), v) << k;
+        }
+    }
+    EXPECT_EQ(engine.size(), expected_size);
+}
+
+// All threads fight over the same 100 keys with puts, gets and removes.
+// The exact outcome depends on scheduling, so we check what *must* hold:
+//  - every value read belongs to the key it was read from and is well-formed;
+//  - at the end, each key holds the result of some thread's *last* op on it
+//    (a value it put, or absent if it removed), and size() matches.
+TYPED_TEST(EngineConcurrency, SharedKeys) {
+    constexpr int kOpsPerThread = 5'000;
+    constexpr int kKeys = 100;
+    TypeParam engine;
+    // last[t][k]: thread t's final op on key k. Outer optional = touched at
+    // all; inner optional = value put (nullopt means its last op was remove).
+    using Last = std::optional<std::optional<std::string>>;
+    std::vector<std::vector<Last>> last(kThreads, std::vector<Last>(kKeys));
+    std::latch start(kThreads);
+
+    auto key_name = [](int k) { return "key" + std::to_string(k); };
+
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            auto& mine = last[static_cast<std::size_t>(t)];
+            std::mt19937 rng(static_cast<unsigned>(100 + t));
+            start.arrive_and_wait();
+            for (int i = 0; i < kOpsPerThread; ++i) {
+                const int k = static_cast<int>(rng() % kKeys);
+                const std::string key = key_name(k);
+                const unsigned kind = rng() % 10;
+                if (kind < 5) {
+                    // The value names its key and writer, so readers can tell
+                    // whether they got a torn or misplaced value.
+                    std::string value = key + "|t" + std::to_string(t) + ":" + std::to_string(i);
+                    engine.put(key, value);
+                    mine[static_cast<std::size_t>(k)] = std::move(value);
+                } else if (kind < 8) {
+                    if (auto v = engine.get(key)) {
+                        EXPECT_TRUE(v->starts_with(key + "|t")) << *v;
+                    }
+                } else {
+                    engine.remove(key);
+                    mine[static_cast<std::size_t>(k)] = std::optional<std::string>{};
+                }
+            }
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+
+    std::size_t present = 0;
+    for (int k = 0; k < kKeys; ++k) {
+        const auto actual = engine.get(key_name(k));
+        present += actual.has_value() ? 1 : 0;
+        bool touched = false;
+        bool matches = false;
+        for (int t = 0; t < kThreads; ++t) {
+            const Last& l = last[static_cast<std::size_t>(t)][static_cast<std::size_t>(k)];
+            if (l.has_value()) {
+                touched = true;
+                matches = matches || (*l == actual);
+            }
+        }
+        if (touched) {
+            EXPECT_TRUE(matches) << key_name(k) << " = " << actual.value_or("<absent>");
+        } else {
+            EXPECT_FALSE(actual.has_value()) << key_name(k);
+        }
+    }
+    EXPECT_EQ(engine.size(), present);
+}
+
+}  // namespace

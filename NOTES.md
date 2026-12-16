@@ -17,3 +17,15 @@
 - HashTable (separate chaining, power-of-two buckets, resize at 0.75), differential test vs
   `std::unordered_map`, mutex and shared_mutex Engine variants, TSan CI job, bench harness,
   BENCHMARKS.md.
+
+## Day 2 · Wed Dec 16, 2026 (in progress)
+**Done so far**
+- HashTable + differential test, Engine on HashTable, mutex/shared_mutex variants.
+- Concurrency tests (disjoint + shared keys, both variants): 50/50 loops pass; 20 loops clean under TSan.
+
+**Finding: glibc 2.43 rwlock stalls under write-only contention**
+- `SharedEngine` DisjointKeys (all writes, 8 threads, 6 cores) normally takes ~80 ms but
+  sometimes takes 6–56 s, with very high sys time (futex wait/wake churn).
+- Reproduced outside the project with a bare `std::shared_mutex` and with raw
+  `pthread_rwlock_wrlock` (one rep: 69 s). `std::mutex` never goes over 50 ms. Correctness is unaffected.
+- This will skew write-heavy benchmarks for the shared_mutex variant and sharded engine; decide how to handle before benchmarking.
