@@ -41,9 +41,9 @@ Log format
 - [x] Tests: round-trip, flipped bit fails CRC, truncated returns empty, zero-length key/value
 - [x] `LogWriter` appending records with flush policy (`None`, `Flush`, `Fsync`)
 WAL
-- [ ] `Engine::open(path, options)` creates/opens the log
-- [ ] Write path: append to log, then apply to memory, both under the lock
-- [ ] Lock order rule in DESIGN.md: data lock first, log lock second, never reverse
+- [x] `Engine::open(path, options)` creates/opens the log
+- [x] Write path: append to log, then apply to memory, both under the lock
+- [x] Lock order rule in DESIGN.md: data lock first, log lock second, never reverse
 Recovery
 - [ ] On open: read records in order, check CRC, apply
 - [ ] Stop at first short/corrupt record (torn tail); truncate file to last good offset

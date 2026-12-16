@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -8,8 +10,19 @@
 #include <string_view>
 
 #include "kv/hash_table.h"
+#include "kv/log_writer.h"
 
 namespace kv {
+
+// How far a write has travelled when put()/remove() returns (see DESIGN.md).
+enum class Durability {
+    None,        // in the OS page cache: survives kill -9, not power loss
+    EveryWrite,  // fdatasync'ed before returning: survives power loss
+};
+
+struct Options {
+    Durability durability = Durability::EveryWrite;
+};
 
 // Thread-safe in-memory key-value store. Keys and values are arbitrary byte
 // strings (embedded '\0' allowed). Callers pass views in; get() returns an
@@ -23,7 +36,17 @@ namespace kv {
 template <class Mutex>
 class BasicEngine {
 public:
-    // Inserts or overwrites.
+    // Purely in-memory engine: no log, nothing survives destruction.
+    BasicEngine() = default;
+
+    // Engine backed by a write-ahead log at `path`, created if missing.
+    // Throws std::system_error if the log can't be opened.
+    [[nodiscard]] static std::unique_ptr<BasicEngine> open(const std::filesystem::path& path,
+                                                           Options options = {});
+
+    // Inserts or overwrites. With a log, the record is appended (and flushed
+    // per Options::durability) before the change becomes visible; if logging
+    // throws, the engine is unchanged.
     void put(std::string_view key, std::string_view value);
 
     // Returns the value, or std::nullopt if the key is absent.
@@ -36,8 +59,13 @@ public:
     [[nodiscard]] std::size_t size() const;
 
 private:
+    // Lock order: mu_ (data) first, then log_mu_ (log); never the reverse.
+    // With one data lock log_mu_ is redundant for put/remove, but it is what
+    // a background flusher and, on Day 4, per-shard data locks will rely on.
     mutable Mutex mu_;  // mutable: const reads still need to lock
     HashTable table_;
+    std::mutex log_mu_;
+    std::optional<LogWriter> log_;  // empty for an in-memory engine
 };
 
 using Engine = BasicEngine<std::mutex>;

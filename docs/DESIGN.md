@@ -15,8 +15,14 @@ bool removed = e.remove("user:1");                // false if absent
 std::size_t n = e.size();
 ```
 
-Planned for Day 3: `Engine::open(path, options)` returns an engine backed by a
-log file, with `options.durability` selecting the flush policy.
+A default-constructed engine is purely in memory. `Engine::open(path, options)`
+returns a `std::unique_ptr<Engine>` backed by a write-ahead log at `path`;
+`options.durability` picks how far each write goes before it is acknowledged.
+
+```cpp
+auto db = kv::Engine::open("data/kv.log", {.durability = kv::Durability::EveryWrite});
+db->put("k", "v");   // logged and fdatasync'ed, then applied in memory
+```
 
 ## Keys and values
 
@@ -69,5 +75,18 @@ on the durability mode:
 - On the dev VM (glibc 2.43, KVM) `std::shared_mutex` is much slower than
   `std::mutex` and sometimes stalls for seconds; see BENCHMARKS.md.
 
-Log format, lock ordering, recovery and compaction details are added here as
+## Write path and lock order (Day 3)
+- `put`/`remove` take the data lock, then the log lock; they append the record
+  (and flush it as the durability mode requires), release the log lock, then
+  apply the change to the hash table. **Rule: data lock first, log lock
+  second, never the reverse.** Any code that needs both must take them in this
+  order. If two threads took them in opposite orders, each could hold one and
+  wait forever for the other (deadlock).
+- Code that needs only the log (the `Periodic` flusher) takes only the log lock.
+- Log before memory: if the append throws (disk full, I/O error), the table
+  is unchanged, so memory never holds a write the log lacks.
+- `remove` of an absent key returns `false` and logs nothing.
+- Readers never touch the log.
+
+Log format, recovery and compaction details are added here as
 they are built (Days 3–4).

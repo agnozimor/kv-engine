@@ -18,7 +18,26 @@ auto read_lock(Mutex& mu) {
     }
 }
 
+FlushPolicy policy_for(Durability d) {
+    switch (d) {
+        case Durability::None:
+            return FlushPolicy::Flush;
+        case Durability::EveryWrite:
+            return FlushPolicy::Fsync;
+    }
+    return FlushPolicy::Fsync;
+}
+
 }  // namespace
+
+template <class Mutex>
+std::unique_ptr<BasicEngine<Mutex>> BasicEngine<Mutex>::open(const std::filesystem::path& path,
+                                                             Options options) {
+    // On the heap: the engine holds mutexes, so it can't be moved or returned by value.
+    auto e = std::make_unique<BasicEngine>();
+    e->log_.emplace(path, policy_for(options.durability));
+    return e;
+}
 
 template <class Mutex>
 void BasicEngine<Mutex>::put(std::string_view key, std::string_view value) {
@@ -26,6 +45,11 @@ void BasicEngine<Mutex>::put(std::string_view key, std::string_view value) {
     // memcpy don't lengthen the critical section; the table then moves it in.
     std::string owned(value);
     std::unique_lock lock(mu_);
+    if (log_) {
+        // Log first: if this throws, memory was never changed.
+        std::lock_guard log_lock(log_mu_);
+        log_->append(RecordType::Put, key, value);
+    }
     table_.put(key, std::move(owned));
 }
 
@@ -41,6 +65,13 @@ std::optional<std::string> BasicEngine<Mutex>::get(std::string_view key) const {
 template <class Mutex>
 bool BasicEngine<Mutex>::remove(std::string_view key) {
     std::unique_lock lock(mu_);
+    if (table_.get(key) == nullptr) {
+        return false;  // nothing to delete, so nothing to log
+    }
+    if (log_) {
+        std::lock_guard log_lock(log_mu_);
+        log_->append(RecordType::Delete, key, {});
+    }
     return table_.erase(key);
 }
 
