@@ -40,3 +40,35 @@
 **Next (Day 3)**
 - Log record format and codec, LogWriter with flush policies, `Engine::open`, WAL write path,
   recovery with torn-tail truncation, fork+SIGKILL crash test (200 loops), durability modes.
+
+## Day 3 · done early, Wed Dec 16, 2026
+**Done**
+- VM upgraded to 8 vCPUs / 15 GiB. The Day 2 baseline was re-run (BENCHMARKS.md).
+  `shared_mutex` is still ~10× slower at 95% reads with no oversubscription.
+- Log record codec (CRC-32, little-endian), `LogWriter` (None/Flush/Fsync), `Engine::open`,
+  log-then-apply write path, lock order (data, then log) in DESIGN.md.
+- Recovery: replay, stop at the first bad record, truncate and fsync, `recovery_stats()`.
+- `tests/crash_test`: fork + SIGKILL, 200 runs each for EveryWrite / None / Periodic, 0 failures.
+  A mutation check (buffered writes) showed the test catches lost acks.
+- `Durability::Periodic` (jthread flusher, sticky sync error), clean shutdown in the destructor.
+- All 78 tests green: gcc/clang Debug, Release, ASan+UBSan, TSan (gcc and clang).
+  New concurrency tests looped 50× normally and 20× under TSan.
+
+**Bugs found on the way**
+- Recovery read a record's size after moving its value out, so only one record replayed.
+  Caught by the recovery tests.
+- Crash test: the pipe filled at 16,384 acks and blocked the child. The parent now drains it
+  while waiting.
+- The flusher read `log_->size()` before taking the log lock. Caught by looping under TSan.
+
+**Notes**
+- `/tmp` is tmpfs (fsync is a no-op), so the crash test runs in the build dir (ext4). Even
+  there, fdatasync takes ~5 µs: the VM's disk likely acks flushes from the host's cache.
+
+**Blocked**
+- Nothing. Open question for Day 4: the plan gives each shard a `std::shared_mutex`, which is
+  slow on this VM.
+
+**Next (Day 4)**
+- Sharding (16 and 64 shards), rerunning concurrency and crash tests sharded, `compact()` with
+  crash tests around the rename.
