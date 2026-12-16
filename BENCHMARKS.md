@@ -3,15 +3,17 @@
 ## Machine
 | | |
 |---|---|
-| CPU | Intel Core Ultra 9 285H, as a **KVM guest with 6 vCPUs** (1 thread per core) |
-| RAM | 7.2 GiB |
+| CPU | Intel Core Ultra 9 285H, as a **KVM guest with 8 vCPUs** (1 thread per core) |
+| RAM | 15 GiB |
 | OS | Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, glibc 2.43 |
 | Compiler | g++ 15.2.0 |
 | Flags | `-O3 -DNDEBUG` (CMake Release), `-std=c++20` |
 
-8 threads is more than the 6 vCPUs, so the 8-thread rows are oversubscribed.
+On Dec 16 the VM went from 6 vCPUs / 7.2 GiB to 8 vCPUs / 15 GiB. The first table below was
+measured on the 6-vCPU VM, where the 8-thread rows were oversubscribed. Every later number is
+from the 8-vCPU VM, where 8 threads fit exactly.
 
-## Day 2 baseline: global `std::mutex` vs `std::shared_mutex`
+## Day 2 baseline: global `std::mutex` vs `std::shared_mutex` (6 vCPUs)
 Command: `build-rel/bench/kv_bench --engine={mutex,shared} --threads=T --read-ratio=R --ops=100000`
 (10,000 pre-filled keys, 100-byte values, seed 42). Each cell is the median of 3 runs, in
 **millions of ops/sec** (total across all threads).
@@ -35,3 +37,20 @@ Command: `build-rel/bench/kv_bench --engine={mutex,shared} --threads=T --read-ra
   wrapper around `pthread_rwlock`. The cause could be glibc 2.43's rwlock, vCPU scheduling
   under KVM (a vCPU holding the lock gets descheduled), or both. These runs can't separate them.
 - 100,000 ops finish in 5–40 ms, so runs vary ±30%. The Day 5 runs use 1M ops as well.
+
+## Day 2 baseline re-run on 8 vCPUs
+Same command and settings. Median of 3 runs, millions of ops/sec.
+
+| Threads | mutex 50% reads | shared 50% reads | mutex 95% reads | shared 95% reads |
+|--:|--:|--:|--:|--:|
+| 1 | 11.5 | 8.6 | 14.0 | 15.8 |
+| 2 | 4.8 | 1.7 | 6.1 | 0.56 |
+| 4 | 4.3 | 1.7 | 5.6 | 0.38 |
+| 8 | 2.9 | 2.6 | 3.6 | 0.34 |
+
+- The `shared_mutex` collapse at 95% reads remains with 8 threads on 8 vCPUs (~10× slower
+  than `mutex`), so oversubscription was not the cause. The suspects left are glibc's rwlock
+  and KVM vCPU preemption in general.
+- Single-thread numbers are ~40% lower than on the old VM. The host was likely busier, which
+  shows why the Day 5 runs need 1M ops and medians.
+

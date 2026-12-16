@@ -1,7 +1,7 @@
 # KV Storage Engine (C++20) — Sprint Plan to v1.0.0
 
 Deadline: **Sat Dec 19, 2026** — tag `v1.0.0`. Nothing is cut; every item below ships.
-Machine: Ubuntu VM, 6 CPUs. Crash test needs `fork` and `kill -9` (Linux only).
+Machine: Ubuntu VM, 8 vCPUs, 15 GiB (was 6 CPUs until Dec 16). Crash test needs `fork` and `kill -9` (Linux only).
 Rule: a day is finished when its "Done when" line is true and CI is green.
 
 ## Day 1 · Tue Dec 15 · Tooling and design
@@ -75,7 +75,7 @@ Evening
 ## Day 5 · Sat Dec 19 · Benchmarks and release
 Benchmarks
 - [ ] 100k and 1M ops; 1/2/4/8 threads; 50%/95% reads; global lock vs 16 vs 64 shards; `None` vs `Periodic` vs `EveryWrite`
-- [ ] 3 runs per config, report median; note 8 threads > 6 cores (oversubscription)
+- [ ] 3 runs per config, report median; note 8 threads > 6 cores (oversubscription) — on the 8-vCPU VM, note instead that 8 threads = 8 vCPUs
 - [ ] Latency: per-thread vectors, merge, report p50/p99/p99.9
 - [ ] Plot throughput vs threads (Python); commit PNGs
 - [ ] One `perf` profile; fix biggest hotspot, record before/after
