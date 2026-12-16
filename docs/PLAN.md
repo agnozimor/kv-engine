@@ -30,8 +30,8 @@ Engine
 - [x] TSan job in CI
 Benchmark
 - [x] `bench/` harness: flags for threads, ops, read ratio, key count, seed; reports ops/sec
-- [ ] Baseline: 100,000 ops at 1/2/4/8 threads, 50% and 95% reads
-- [ ] `BENCHMARKS.md` with machine spec (CPU, cores, RAM, OS, compiler, flags) and numbers
+- [x] Baseline: 100,000 ops at 1/2/4/8 threads, 50% and 95% reads
+- [x] `BENCHMARKS.md` with machine spec (CPU, cores, RAM, OS, compiler, flags) and numbers
 **Done when:** differential test passes for 5 seeds, TSan clean in CI, BENCHMARKS.md has a mutex vs shared_mutex table.
 
 ## Day 3 · Thu Dec 17 · Log format, WAL, recovery, crash test, durability modes

@@ -59,5 +59,15 @@ on the durability mode:
 - Not guaranteed: protection against disk corruption in the middle of the file
   beyond detecting it, or multi-key transactions.
 
+## Concurrency (Day 2)
+- `BasicEngine<Mutex>` guards one `HashTable` with one lock. `Engine` uses
+  `std::mutex`. `SharedEngine` uses `std::shared_mutex`: `get`/`size` take it
+  shared, `put`/`remove` exclusive.
+- `put` copies the value *before* locking, so that allocation
+  happens outside the critical section.
+- Every operation is linearizable: it takes effect at one instant while the lock is held.
+- On the dev VM (glibc 2.43, KVM) `std::shared_mutex` is much slower than
+  `std::mutex` and sometimes stalls for seconds; see BENCHMARKS.md.
+
 Log format, lock ordering, recovery and compaction details are added here as
 they are built (Days 3–4).
