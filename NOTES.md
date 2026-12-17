@@ -72,3 +72,36 @@
 **Next (Day 4)**
 - Sharding (16 and 64 shards), rerunning concurrency and crash tests sharded, `compact()` with
   crash tests around the rename.
+
+
+## Day 4 · done early, Thu Dec 17, 2026
+**Done**
+- Sharding: `BasicEngine<Mutex, Shards>` with 16 and 64 shards, one log. Built with both
+  `std::shared_mutex` (the plan) and `std::mutex` (faster on this VM); Day 5's numbers decide
+  which one the README recommends.
+- `compact()`: tmp file, fdatasync, rename, directory fsync. Tested with SIGKILL before and after
+  the rename, injected errors at both points, and `crash_test --compact` (200 runs × 4 modes).
+- All engine, WAL, recovery, concurrency and crash tests run on every variant.
+- `kv_bench` gained all engines, durability modes and latency percentiles; `bench/run_matrix.py`
+  runs the Day 5 matrix and can be stopped and resumed.
+
+**Bugs found on the way**
+- Periodic flusher (from Day 3): it read "synced so far" when its thread first ran, so a write
+  acked before that counted as synced and stayed unsynced until the next write. Now fixed in
+  `open()`, with a regression test.
+- The crash test ran in `/tmp` (tmpfs), although the Day 3 notes say it used ext4. It now runs in the
+  build dir.
+- So Day 3's "fdatasync takes ~5 µs on ext4" was wrong. It takes ~2.6 ms: `EveryWrite` manages
+  ~400 writes/s.
+- `open()` now fsyncs the log and its directory, so a new or just-renamed log can't lose its
+  name on power loss.
+
+**Blocked / to decide**
+- `EveryWrite` with 1M ops at 50% reads needs ~22 min per run, ~26 h for all 72 runs. That doesn't
+  fit before the deadline, so `run_matrix.py` leaves it out unless given `--include-slowest`.
+- Known gap: if an append fails halfway (disk full), `put` throws, but its record stays in the
+  LogWriter buffer and goes out with the next successful write.
+
+**Next (Day 5)**
+- Medians and plots from `bench/results/matrix.csv` (matplotlib isn't installed yet), `perf` profile,
+  `kvcli`, README, install target, tag v1.0.0.
