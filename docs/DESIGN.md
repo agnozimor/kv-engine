@@ -95,13 +95,19 @@ random moment (0–30 ms), reopens the log, and checks that every acked key is
 present and that nothing past "last acked + 1" appears. That one record may be
 in the log before its ack reaches the pipe. ctest runs 200 runs per mode.
 
-Results on the dev VM (200 runs each, ~3,000–8,000 acked puts per run):
+Results on the dev VM (Dec 17, on ext4; every engine variant, 200 runs each except
+50 for `SharedEngine`):
 
-| Mode | Failed runs | Acked writes lost |
-|---|---|---|
-| `EveryWrite` | 0 | 0 |
-| `None` | 0 | 0 |
-| `Periodic` (100 ms) | 0 | 0 |
+| Mode | Window before the kill | Avg acked puts per run | Failed runs | Acked writes lost |
+|---|---|---|---|---|
+| `EveryWrite` (6 variants) | 0–100 ms | ~20 | 0 | 0 |
+| `None` (mutex, 64 shards) | 0–30 ms | ~380 | 0 | 0 |
+| `Periodic` (mutex, 16 shards) | 0–30 ms | ~290 | 0 | 0 |
+| `EveryWrite` + `compact()` loop | 0–300 ms | 17–29 | 0 | 0 |
+| `None`/`Periodic` + `compact()` loop | 0–100 ms | 975–1,646 | 0 | 0 |
+
+With `--compact`, a second thread calls `compact()` all the time. 71–94% of those
+runs recovered from a log that had been compacted.
 
 - `None` loses nothing on `kill -9`, as designed: each `put` has `write()`n its
   record into the kernel page cache before returning, and the page cache
@@ -113,11 +119,11 @@ Results on the dev VM (200 runs each, ~3,000–8,000 acked puts per run):
 - Torn tails are rare under `SIGKILL`. The signal takes effect between
   syscalls, so a single `write()` is never half-done. Truncation matters for
   power loss and for records split across several writes.
-- `fdatasync` costs ~5 µs on this VM's ext4 disk, too fast for a real flush.
-  The virtual disk most likely acknowledges flushes from the host's cache, so
-  on this VM `EveryWrite`'s power-loss promise depends on the hypervisor.
-  (`/tmp` is tmpfs here, where fsync is a no-op. The crash test therefore runs
-  in its working directory.)
+- `fdatasync` costs ~2.6 ms on this VM's ext4 disk, so `EveryWrite` manages about
+  400 writes/s. Whether the host really puts a flushed write on its disk is up to the hypervisor.
+- The test works in its current directory (the build dir), because `/tmp` is tmpfs here
+  and fsync does nothing on tmpfs. (Until Dec 17 it did run in `/tmp`, and
+  this document wrongly gave ~5 µs as the ext4 cost.)
 
 ## Log format (Day 3)
 One file, append-only. Each record, little-endian:
@@ -141,7 +147,10 @@ crc32 (u32) | type (u8: 1=PUT, 2=DELETE) | key_len (u32) | val_len (u32) | key |
    happen to look valid, because the order of writes matters.
 4. The file is truncated to the end of the last good record and fsynced, so
    new appends follow valid data and the cut survives another crash.
-5. `recovery_stats()` reports records applied, bytes kept and truncated, and
+5. `open` then fsyncs the log and its directory. After a crash the recovered records
+   may be only in the page cache, and the name of a new or just-renamed file
+   lives in the directory, which is made durable separately.
+6. `recovery_stats()` reports records applied, bytes kept and truncated, and
    the time taken.
 
 So a corrupt byte in the *middle* of the file also loses every later record.
@@ -160,6 +169,9 @@ Detecting that is guaranteed; repairing it is not (see "Not guaranteed" above).
   only to read how much has been written. The `fdatasync` itself runs with no
   lock held, so writers aren't stalled while the disk flushes. It skips the
   sync when nothing new was written.
+- What the flusher counts as already synced is fixed by `open`, before the thread
+  starts. (It used to be read by the thread itself, so a write acked before the
+  thread first ran was taken for synced.)
 - If a background `fdatasync` fails, the flusher stops and stores the error.
   The next `put`/`remove` throws it. After a failed fsync the kernel may have
   dropped the dirty pages, so carrying on silently could lose acked data.
@@ -193,3 +205,35 @@ Detecting that is guaranteed; repairing it is not (see "Not guaranteed" above).
   they touch different keys.
 - `size()` locks all shards at once, so it is an exact snapshot, not a sum of
   counts taken at different moments.
+
+## Compaction (Day 4)
+The log grows with every write, even when the same keys are overwritten.
+`compact()` rewrites it as one PUT per live key:
+
+1. Read-lock every shard in index order, then take the log lock. This blocks writers.
+   Readers carry on if the lock type is `std::shared_mutex`, otherwise they wait too.
+2. Write all live keys to `<log>.tmp`, and `fdatasync` it.
+3. `rename()` it over the log. This is atomic: the name points at the old
+   file or the new one, never at a mix.
+4. Keep appending to the new file, then `fsync` the directory, which makes the rename itself durable.
+
+| Crash or error | What the next `open` finds |
+|---|---|
+| Before the rename | The old log, untouched, plus a stale `.tmp`, which `open` deletes |
+| After the rename | The new log |
+
+- Both logs recover to the same data. `compaction_test` checks this with a
+  `SIGKILL` at each point, and `crash_test --compact` with kills at random moments.
+- The order matters. Renaming before the `fdatasync` could, after a power cut, leave
+  the log's name on a file whose contents never reached the disk.
+- If `compact()` throws before the rename (disk full, say), the old log stays in use
+  and nothing is lost. If the directory fsync fails *after* the rename, the
+  name might refer to the old file after power loss, so new writes could
+  vanish. The engine then refuses writes until it is reopened.
+- The flusher may be syncing the old file when it is replaced. The log is held by
+  `shared_ptr`, so the file stays open until that sync is done.
+- **Blocking writers for the whole compaction is a simplification.** A production
+  engine would avoid the pause, for example by writing new records to a
+  second log while the snapshot is written (Redis does this), or by splitting the log into
+  segments and merging old ones in the background (Bitcask, LSM trees).
+- Nothing triggers compaction automatically; the caller decides when.

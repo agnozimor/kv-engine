@@ -105,6 +105,22 @@ TYPED_TEST(EngineWal, PeriodicSyncsInBackgroundOnlyWhenThereIsNewData) {
     EXPECT_GE(e->background_syncs(), 1U);
 }
 
+// The flusher thread may start after the first put(). It must not take that
+// put for data that was already synced by open().
+TYPED_TEST(EngineWal, PeriodicSyncsAWriteMadeRightAfterOpen) {
+    using namespace std::chrono_literals;
+    for (int round = 0; round < 20; ++round) {
+        auto e = TypeParam::open(this->log(),
+                                 {.durability = kv::Durability::Periodic, .sync_interval = 1ms});
+        e->put("a", "1");
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (e->background_syncs() == 0 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(100us);
+        }
+        ASSERT_GE(e->background_syncs(), 1U) << "round " << round;
+    }
+}
+
 TYPED_TEST(EngineWal, DestructorStopsFlusherPromptly) {
     using namespace std::chrono_literals;
     auto e = TypeParam::open(this->log(),

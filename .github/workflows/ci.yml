@@ -30,7 +30,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -j4
 
   asan-ubsan:
     name: ASan + UBSan (clang)
@@ -46,7 +46,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -j4
 
   tsan:
     name: TSan (clang)
@@ -66,7 +66,7 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure --timeout 600
+        run: ctest --test-dir build --output-on-failure --timeout 600 -j4
       # Races are timing-dependent; repeat the multi-threaded tests.
       - name: Loop concurrency tests
         run: ./build/tests/kv_tests --gtest_filter='EngineConcurrency*' --gtest_repeat=20 --gtest_brief=1

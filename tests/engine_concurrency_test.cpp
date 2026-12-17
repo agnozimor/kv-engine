@@ -209,3 +209,62 @@ TYPED_TEST(EngineConcurrency, SizeIsASnapshot) {
     writer.join();
     EXPECT_EQ(engine.size(), 1U);
 }
+
+// Writers, readers, the Periodic flusher and two compacting threads at once.
+// Afterwards a reopen must reproduce the live engine exactly.
+TYPED_TEST(EngineConcurrency, CompactWithWriters) {
+    namespace fs = std::filesystem;
+    using namespace std::chrono_literals;
+    constexpr int kWriters = 4;
+    constexpr int kOpsPerThread = 1'000;
+    constexpr int kCompactors = 2;
+    constexpr int kCompactions = 20;
+    const fs::path dir =
+        fs::temp_directory_path() / ("kv_conc_compact_" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto key_name = [](unsigned k) { return "k" + std::to_string(k); };
+    std::unordered_map<std::string, std::optional<std::string>> live;
+    {
+        auto engine = TypeParam::open(
+            dir / "log", {.durability = kv::Durability::Periodic, .sync_interval = 1ms});
+        std::latch start(kWriters + kCompactors);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kWriters; ++t) {
+            threads.emplace_back([&, t] {
+                std::mt19937 rng(static_cast<unsigned>(t + 1));
+                start.arrive_and_wait();
+                for (int i = 0; i < kOpsPerThread; ++i) {
+                    const std::string key = key_name(rng() % 100);
+                    const unsigned kind = rng() % 4;
+                    if (kind < 2) {
+                        engine->put(key, key + "|" + std::to_string(i));
+                    } else if (kind == 2) {
+                        engine->remove(key);
+                    } else if (const auto v = engine->get(key)) {
+                        EXPECT_TRUE(v->starts_with(key + "|")) << *v;
+                    }
+                }
+            });
+        }
+        for (int t = 0; t < kCompactors; ++t) {
+            threads.emplace_back([&] {
+                start.arrive_and_wait();
+                for (int i = 0; i < kCompactions; ++i) {
+                    engine->compact();
+                }
+            });
+        }
+        for (auto& th : threads) {
+            th.join();
+        }
+        for (unsigned k = 0; k < 100; ++k) {
+            live[key_name(k)] = engine->get(key_name(k));
+        }
+    }
+    auto reopened = TypeParam::open(dir / "log");
+    for (const auto& [key, value] : live) {
+        EXPECT_EQ(reopened->get(key), value) << key;
+    }
+    fs::remove_all(dir);
+}

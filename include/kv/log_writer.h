@@ -17,6 +17,11 @@ namespace kv {
 //   Fsync  each append is write()n and then fdatasync()ed: survives power loss.
 enum class FlushPolicy { None, Flush, Fsync };
 
+// fsyncs the directory containing `path`. Creating or renaming a file changes
+// the directory, which is a separate thing to make durable: fsyncing only the
+// file can leave it without a name after power loss.
+void sync_parent_directory(const std::filesystem::path& path);
+
 // Appends encoded records to a log file. Not thread-safe: the engine
 // serializes calls with its log mutex.
 // I/O errors throw std::system_error carrying errno.
@@ -48,6 +53,8 @@ public:
     // Bytes appended over the file's lifetime, buffered ones included.
     [[nodiscard]] std::uint64_t size() const noexcept { return size_; }
     [[nodiscard]] FlushPolicy policy() const noexcept { return policy_; }
+    // Applies from the next append on.
+    void set_policy(FlushPolicy policy) noexcept { policy_ = policy; }
 
 private:
     static constexpr std::size_t kBufferLimit = 64 * 1024;

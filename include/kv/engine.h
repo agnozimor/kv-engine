@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,9 +32,18 @@ enum class Durability {
                  // power loss costs at most about one interval of writes
 };
 
+// Points inside compact() at which Options::compaction_hook runs.
+enum class CompactionStep {
+    TmpSynced,  // the new log is complete and durable, but still named *.tmp
+    Renamed,    // it has replaced the old log; the directory isn't fsynced yet
+};
+
 struct Options {
     Durability durability = Durability::EveryWrite;
     std::chrono::milliseconds sync_interval{100};  // used only by Periodic
+    // For tests: lets them crash or fail at an exact point of compact().
+    // Runs with the engine locked, so it must not call the engine.
+    std::function<void(CompactionStep)> compaction_hook{};
 };
 
 // Thread-safe in-memory key-value store. Keys and values are arbitrary byte
@@ -70,8 +80,9 @@ public:
 
     // Inserts or overwrites. With a log, the record is appended (and flushed
     // per Options::durability) before the change becomes visible; if logging
-    // throws, the engine is unchanged. If a background sync has failed, this
-    // throws that error (std::system_error) and changes nothing.
+    // throws, the engine is unchanged. If an earlier background sync or
+    // compaction left the log's durability in doubt, this throws that error
+    // (std::system_error) and changes nothing.
     void put(std::string_view key, std::string_view value);
 
     // Returns the value, or std::nullopt if the key is absent.
@@ -84,6 +95,16 @@ public:
     // threads write; that makes it slow on many shards.
     // Not noexcept: locking a mutex can throw std::system_error.
     [[nodiscard]] std::size_t size() const;
+
+    // Rewrites the log so it holds one PUT per live key, dropping overwritten
+    // and deleted records. Writers block until it finishes; readers block too
+    // unless the lock type is std::shared_mutex. No-op for an in-memory engine.
+    //
+    // A crash at any point leaves either the old or the new log, and both
+    // recover to the same data. If it throws before the new log is in place,
+    // the old one is still in use and the engine carries on. If only the
+    // final directory fsync fails, later writes throw too (see put()).
+    void compact();
 
     // What open() found in the log. All zeros for an in-memory engine.
     [[nodiscard]] const RecoveryStats& recovery_stats() const noexcept { return recovery_; }
@@ -119,13 +140,20 @@ private:
     // never the reverse.
     std::array<Shard, Shards> shards_;
     std::mutex log_mu_;
-    std::optional<LogWriter> log_;  // empty for an in-memory engine
+    // Null for an in-memory engine. Guarded by log_mu_, since compact() swaps
+    // it. Shared, so the flusher can finish syncing a log that was just replaced.
+    std::shared_ptr<LogWriter> log_;
+    // Both set once in open(), before any other thread can see the engine.
+    std::filesystem::path log_path_;
+    std::function<void(CompactionStep)> compaction_hook_;
     RecoveryStats recovery_;
 
     // Periodic mode. The flusher takes only log_mu_ (allowed by the lock
     // order). An fdatasync failure there has no caller to throw to, so it is
-    // stored and rethrown by the next put/remove.
-    void flusher_loop(std::stop_token stop, std::chrono::milliseconds interval);
+    // stored and thrown by every later put/remove/compact.
+    // The first `synced` bytes of `synced_log` are durable already.
+    void flusher_loop(std::stop_token stop, std::chrono::milliseconds interval,
+                      std::shared_ptr<LogWriter> synced_log, std::uint64_t synced);
     void throw_if_sync_failed() const;
     std::condition_variable_any flusher_cv_;  // _any: waits with a stop_token
     std::atomic<int> sync_errno_{0};

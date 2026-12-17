@@ -10,7 +10,11 @@
 //      the log just before the kill and before its ack reaches the pipe.
 //
 // Usage: crash_test [--runs=N] [--durability=every|none|periodic] [--engine=E]
-//                   [--max-delay-ms=M] [--seed=S]
+//                   [--max-delay-ms=M] [--seed=S] [--compact]
+//
+// With --compact, a second thread in the child calls compact() over and over,
+// so kills also land inside compactions. The child then rewrites one extra key,
+// "churn", before every k<i>, which gives compaction something to drop.
 // E: mutex, shared (one lock) or sharded16, sharded64, mutex16, mutex64.
 // Works in the current directory, not /tmp: /tmp is often tmpfs, where fsync
 // does nothing.
@@ -43,6 +47,7 @@ struct Options {
     kv::Durability durability = kv::Durability::EveryWrite;
     std::string engine = "mutex";
     int max_delay_ms = 30;
+    bool compact = false;
     std::uint64_t seed = 0;  // 0 = pick from the clock (printed for reruns)
 };
 
@@ -60,10 +65,28 @@ std::string value(std::uint32_t i) {
 // Child: write forever until killed. Uses _exit so no parent state
 // (gtest-free, but still: buffered stdio, atexit handlers) is run twice.
 template <class E>
-[[noreturn]] void child(const fs::path& log, kv::Durability d, int ack_fd) {
+[[noreturn]] void child(const fs::path& log, const Options& o, int ack_fd) {
     try {
-        auto e = E::open(log, {.durability = d});
+        auto e = E::open(log, {.durability = o.durability});
+        std::jthread compactor;  // never joined: the process gets killed
+        if (o.compact) {
+            compactor = std::jthread([&e] {
+                try {
+                    for (;;) {
+                        e->compact();
+                        // Leave the writer some room: one compaction takes ~7 ms.
+                        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                    }
+                } catch (const std::exception& ex) {
+                    std::fprintf(stderr, "child compactor: %s\n", ex.what());
+                    ::_exit(5);
+                }
+            });
+        }
         for (std::uint32_t i = 0;; ++i) {
+            if (o.compact) {
+                e->put("churn", std::to_string(i));
+            }
             e->put(key(i), value(i));
             // 4-byte writes to a pipe are atomic (below PIPE_BUF), so the
             // parent never sees half an index.
@@ -82,6 +105,7 @@ struct RunResult {
     std::uint64_t acked = 0;      // number of acknowledged puts
     bool extra = false;           // k(acked) present though unacked
     std::uint64_t truncated = 0;  // bytes recovery cut off
+    bool compacted = false;       // the recovered log had been compacted
 };
 
 // Parses the stream of 4-byte indices the child sends.
@@ -135,7 +159,7 @@ RunResult run_once(const Options& o, const fs::path& dir, std::mt19937_64& rng, 
     }
     if (pid == 0) {
         ::close(fds[0]);
-        child<E>(log, o.durability, fds[1]);
+        child<E>(log, o, fds[1]);
     }
     ::close(fds[1]);
 
@@ -196,7 +220,24 @@ RunResult run_once(const Options& o, const fs::path& dir, std::mt19937_64& rng, 
             res.ok = false;
         }
     }
-    const std::size_t expect_size = res.acked + (res.extra ? 1 : 0);
+    std::size_t expect_size = res.acked + (res.extra ? 1 : 0);
+    if (o.compact) {
+        // churn=i is written just before k<i>, so it must hold the index of the
+        // last acked put or the one after it.
+        const std::uint64_t keys = expect_size;
+        const auto churn = e->get("churn");
+        const bool last = res.acked > 0 && churn == std::to_string(res.acked - 1) && !res.extra;
+        const bool next = churn == std::to_string(res.acked);
+        if (!last && !next && !(res.acked == 0 && !churn)) {
+            std::fprintf(stderr, "run %d: churn is %s after %llu acks\n", run,
+                         churn.value_or("<absent>").c_str(),
+                         static_cast<unsigned long long>(res.acked));
+            res.ok = false;
+        }
+        expect_size += churn ? 1 : 0;
+        // Uncompacted, the log has at least one churn record per k<i>.
+        res.compacted = e->recovery_stats().records_applied < 2 * keys;
+    }
     if (e->size() != expect_size) {
         std::fprintf(stderr, "run %d: %zu keys recovered, expected %zu\n", run, e->size(),
                      expect_size);
@@ -212,6 +253,7 @@ int run_all(const Options& o) {
     int failures = 0;
     int extras = 0;
     int torn = 0;
+    int compacted = 0;
     std::uint64_t min_acked = UINT64_MAX;
     std::uint64_t max_acked = 0;
     std::uint64_t sum_acked = 0;
@@ -220,6 +262,7 @@ int run_all(const Options& o) {
         failures += res.ok ? 0 : 1;
         extras += res.extra ? 1 : 0;
         torn += res.truncated > 0 ? 1 : 0;
+        compacted += res.compacted ? 1 : 0;
         min_acked = std::min(min_acked, res.acked);
         max_acked = std::max(max_acked, res.acked);
         sum_acked += res.acked;
@@ -237,6 +280,13 @@ int run_all(const Options& o) {
         static_cast<unsigned long long>(min_acked),
         static_cast<unsigned long long>(o.runs > 0 ? sum_acked / static_cast<unsigned>(o.runs) : 0),
         static_cast<unsigned long long>(max_acked), extras, torn);
+    if (o.compact) {
+        std::printf("runs recovered from a compacted log=%d\n", compacted);
+        if (compacted == 0 && o.runs >= 20) {
+            std::printf("compaction was never exercised\n");
+            return 1;
+        }
+    }
     return failures == 0 ? 0 : 1;
 }
 
@@ -255,7 +305,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         std::string_view v;
-        if (flag(a, "--runs=", v)) {
+        if (a == "--compact") {
+            o.compact = true;
+        } else if (flag(a, "--runs=", v)) {
             o.runs = std::atoi(std::string(v).c_str());
         } else if (flag(a, "--durability=", v)) {
             if (v == "every") {

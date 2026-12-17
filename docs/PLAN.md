@@ -65,9 +65,9 @@ Sharded locking
 - [x] One log + one log mutex; shard lock then log lock
 - [x] Rerun all concurrency tests and crash test against sharded version
 Compaction
-- [ ] `compact()`: write live keys to `log.tmp`, `fsync`, `rename` over old log, `fsync` the directory
-- [ ] Block writers during compaction (note in DESIGN.md that production would avoid this)
-- [ ] Test: crash before rename keeps old log; after rename keeps new; both recover to same state
+- [x] `compact()`: write live keys to `log.tmp`, `fsync`, `rename` over old log, `fsync` the directory
+- [x] Block writers during compaction (note in DESIGN.md that production would avoid this)
+- [x] Test: crash before rename keeps old log; after rename keeps new; both recover to same state
 Evening
 - [ ] Start full benchmark runs in the background (see Day 5)
 **Done when:** sharded version passes all concurrency + crash tests; compaction crash tests pass.

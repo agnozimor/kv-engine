@@ -17,6 +17,20 @@ namespace {
 
 }  // namespace
 
+void sync_parent_directory(const std::filesystem::path& path) {
+    const std::filesystem::path parent = path.parent_path();
+    const int fd =
+        ::open(parent.empty() ? "." : parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        throw_errno("kv: open log directory");
+    }
+    const int err = ::fsync(fd) != 0 ? errno : 0;
+    ::close(fd);
+    if (err != 0) {
+        throw std::system_error(err, std::generic_category(), "kv: fsync log directory");
+    }
+}
+
 LogWriter::LogWriter(const std::filesystem::path& path, FlushPolicy policy) : policy_(policy) {
     // O_APPEND: every write() goes to the current end of file.
     // O_CLOEXEC: a fork+exec'd child does not inherit the descriptor.
