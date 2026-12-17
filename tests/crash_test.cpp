@@ -9,8 +9,11 @@
 //   2. nothing else appears, except possibly k(acked): that write can reach
 //      the log just before the kill and before its ack reaches the pipe.
 //
-// Usage: crash_test [--runs=N] [--durability=every|none|periodic] [--engine=mutex|shared]
+// Usage: crash_test [--runs=N] [--durability=every|none|periodic] [--engine=E]
 //                   [--max-delay-ms=M] [--seed=S]
+// E: mutex, shared (one lock) or sharded16, sharded64, mutex16, mutex64.
+// Works in the current directory, not /tmp: /tmp is often tmpfs, where fsync
+// does nothing.
 #include <poll.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -205,7 +208,7 @@ RunResult run_once(const Options& o, const fs::path& dir, std::mt19937_64& rng, 
 template <class E>
 int run_all(const Options& o) {
     std::mt19937_64 rng(o.seed);
-    const fs::path dir = fs::temp_directory_path() / ("kv_crash_" + std::to_string(::getpid()));
+    const fs::path dir = fs::current_path() / ("kv_crash_" + std::to_string(::getpid()));
     int failures = 0;
     int extras = 0;
     int torn = 0;
@@ -285,6 +288,18 @@ int main(int argc, char** argv) {
     }
     if (o.engine == "shared") {
         return run_all<kv::SharedEngine>(o);
+    }
+    if (o.engine == "sharded16") {
+        return run_all<kv::ShardedEngine<16>>(o);
+    }
+    if (o.engine == "sharded64") {
+        return run_all<kv::ShardedEngine<64>>(o);
+    }
+    if (o.engine == "mutex16") {
+        return run_all<kv::ShardedMutexEngine<16>>(o);
+    }
+    if (o.engine == "mutex64") {
+        return run_all<kv::ShardedMutexEngine<64>>(o);
     }
     std::fprintf(stderr, "bad --engine\n");
     return 2;

@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "kv/log_format.h"
 
@@ -54,7 +55,8 @@ std::string read_all(int fd) {
 
 }  // namespace
 
-RecoveryStats recover(const std::filesystem::path& path, HashTable& table) {
+RecoveryStats recover(const std::filesystem::path& path,
+                      const std::function<void(Record&&)>& apply) {
     const auto start = std::chrono::steady_clock::now();
     RecoveryStats stats;
 
@@ -76,13 +78,9 @@ RecoveryStats recover(const std::filesystem::path& path, HashTable& table) {
         if (!rec) {
             break;  // torn or corrupt: nothing after this point is trusted
         }
-        // Measure before applying: the value is moved into the table below.
+        // Measure before applying: apply() may move the key and value out.
         const std::size_t rec_size = encoded_size(*rec);
-        if (rec->type == RecordType::Put) {
-            table.put(rec->key, std::move(rec->value));
-        } else {
-            table.erase(rec->key);
-        }
+        apply(std::move(*rec));
         off += rec_size;
         ++stats.records_applied;
     }

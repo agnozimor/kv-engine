@@ -76,7 +76,7 @@ on the durability mode:
   `std::mutex` and sometimes stalls for seconds; see BENCHMARKS.md.
 
 ## Write path and lock order (Day 3)
-- `put`/`remove` take the data lock, then the log lock; they append the record
+- `put`/`remove` take the data lock (the key's shard lock), then the log lock; they append the record
   (and flush it as the durability mode requires), release the log lock, then
   apply the change to the hash table. **Rule: data lock first, log lock
   second, never the reverse.** Any code that needs both must take them in this
@@ -167,4 +167,29 @@ Detecting that is guaranteed; repairing it is not (see "Not guaranteed" above).
   its `stop_token`), then fdatasyncs the log in every mode. Everything acked
   before destruction is then durable.
 
-Sharding and compaction details are added here on Day 4.
+## Sharded locking (Day 4)
+- `BasicEngine<Mutex, Shards>` splits the data into `Shards` hash tables (1, 16
+  or 64), each with its own lock. A key's hash picks its shard, so threads
+  working on different shards don't wait for each other.
+- Aliases: `ShardedEngine<N>` uses a `std::shared_mutex` per shard,
+  `ShardedMutexEngine<N>` a `std::mutex`. Both exist because `shared_mutex` is
+  slow on the dev VM; the benchmarks compare them.
+- The shard comes from the hash's **top** bits. `HashTable` picks buckets with the
+  low bits. If both used the low bits, every key in a shard would agree on
+  them and only 1/16 or 1/64 of that shard's buckets would ever be used.
+- Each shard is aligned to a 64-byte cache line, so two shards' locks never
+  share one. (When they do, writing one lock slows down cores using the other:
+  "false sharing".)
+- **There is one log and one log mutex.** Lock order: shard lock, then log lock.
+  Code that needs several shards (`size`) locks them in increasing
+  index. Writers hold only one shard, so no cycle is possible.
+- With a log, writers on different shards still queue for the log lock, and under
+  `EveryWrite` they queue for the `fdatasync` too. Sharding mainly helps reads and the
+  in-memory engine. (Databases batch several writers into one fsync, "group
+  commit"; this engine doesn't.)
+- Two writes to the same key reach the log and the table in the same order,
+  because the shard lock is held across both steps. Writes to different shards may be
+  applied to memory in a different order than logged; that is harmless, since
+  they touch different keys.
+- `size()` locks all shards at once, so it is an exact snapshot, not a sum of
+  counts taken at different moments.

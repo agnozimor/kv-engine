@@ -2,16 +2,16 @@
 
 #include <string>
 
+#include "engine_types.h"
 #include "kv/engine.h"
 #include "kv/version.h"
 
 namespace {
 
-// Every API test runs against both lock variants.
+// Every API test runs against every engine variant.
 template <class E>
 class EngineApi : public ::testing::Test {};
-using EngineTypes = ::testing::Types<kv::Engine, kv::SharedEngine>;
-TYPED_TEST_SUITE(EngineApi, EngineTypes);
+TYPED_TEST_SUITE(EngineApi, AllEngines);
 
 TEST(Version, IsSet) { EXPECT_EQ(kv::kVersion, "0.1.0"); }
 

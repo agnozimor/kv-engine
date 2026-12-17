@@ -43,6 +43,10 @@ public:
     // Returns true if the key existed and was removed.
     bool erase(std::string_view key);
 
+    // The hash used for bucket choice (low bits). The engine picks shards with
+    // its high bits.
+    [[nodiscard]] static std::size_t hash_of(std::string_view key) noexcept;
+
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
     [[nodiscard]] std::size_t bucket_count() const noexcept { return buckets_.size(); }
 
@@ -65,7 +69,6 @@ private:
         std::unique_ptr<Node> next;
     };
 
-    static std::size_t hash_of(std::string_view key) noexcept;
     [[nodiscard]] std::size_t index_of(std::size_t hash) const noexcept {
         return hash & (buckets_.size() - 1);
     }

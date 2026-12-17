@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -13,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 
 #include "kv/hash_table.h"
 #include "kv/log_writer.h"
@@ -38,13 +41,18 @@ struct Options {
 // owned copy, made while the lock is held, so the result stays valid after
 // other threads write.
 //
-// The lock type is a template parameter:
-//   Engine       = BasicEngine<std::mutex>         one lock for everything
-//   SharedEngine = BasicEngine<std::shared_mutex>  readers share, writers exclusive
-// Only these two are instantiated (in engine.cpp).
-template <class Mutex>
+// The data is split into `Shards` independent hash tables, each with its own
+// lock; a key's hash picks its shard, so threads working on different shards
+// don't wait for each other. All shards share one log.
+//
+// Only the aliases below the class are instantiated (in engine.cpp).
+template <class Mutex, std::size_t Shards = 1>
 class BasicEngine {
+    static_assert(std::has_single_bit(Shards), "shard count must be a power of two");
+
 public:
+    static constexpr std::size_t kShards = Shards;
+
     // Purely in-memory engine: no log, nothing survives destruction.
     BasicEngine() = default;
     // Clean shutdown: stops the Periodic flusher, then fdatasyncs the log, so
@@ -72,6 +80,8 @@ public:
     // Returns true if the key existed and was removed.
     bool remove(std::string_view key);
 
+    // Locks every shard, so the count is exact at one instant even while other
+    // threads write; that makes it slow on many shards.
     // Not noexcept: locking a mutex can throw std::system_error.
     [[nodiscard]] std::size_t size() const;
 
@@ -84,11 +94,30 @@ public:
     }
 
 private:
-    // Lock order: mu_ (data) first, then log_mu_ (log); never the reverse.
-    // With one data lock log_mu_ is redundant for put/remove, but it is what
-    // a background flusher and, on Day 4, per-shard data locks will rely on.
-    mutable Mutex mu_;  // mutable: const reads still need to lock
-    HashTable table_;
+    // Each shard starts on its own cache line. Otherwise two shards' locks
+    // could share one, and threads using different shards would still slow
+    // each other down ("false sharing").
+    struct alignas(64) Shard {
+        mutable Mutex mu;  // mutable: const reads still need to lock
+        HashTable table;
+    };
+    // shared_lock if Mutex supports it, else an exclusive lock.
+    using ReadLock = std::conditional_t<std::is_same_v<Mutex, std::shared_mutex>,
+                                        std::shared_lock<Mutex>, std::unique_lock<Mutex>>;
+
+    [[nodiscard]] static std::size_t shard_index(std::string_view key) noexcept;
+    [[nodiscard]] Shard& shard_for(std::string_view key) noexcept {
+        return shards_[shard_index(key)];
+    }
+    [[nodiscard]] const Shard& shard_for(std::string_view key) const noexcept {
+        return shards_[shard_index(key)];
+    }
+    // Read-locks all shards, in index order.
+    [[nodiscard]] std::array<ReadLock, Shards> lock_all_for_read() const;
+
+    // Lock order: shard lock(s) first, in increasing index, then log_mu_;
+    // never the reverse.
+    std::array<Shard, Shards> shards_;
     std::mutex log_mu_;
     std::optional<LogWriter> log_;  // empty for an in-memory engine
     RecoveryStats recovery_;
@@ -104,10 +133,23 @@ private:
     std::jthread flusher_;  // last member: started after everything it uses
 };
 
+// One lock for everything; SharedEngine lets readers share it.
 using Engine = BasicEngine<std::mutex>;
 using SharedEngine = BasicEngine<std::shared_mutex>;
 
-extern template class BasicEngine<std::mutex>;
-extern template class BasicEngine<std::shared_mutex>;
+// ShardedEngine uses a std::shared_mutex per shard, ShardedMutexEngine a
+// std::mutex. Which one is faster depends on the machine (see BENCHMARKS.md).
+// N must be 16 or 64.
+template <std::size_t N>
+using ShardedEngine = BasicEngine<std::shared_mutex, N>;
+template <std::size_t N>
+using ShardedMutexEngine = BasicEngine<std::mutex, N>;
+
+extern template class BasicEngine<std::mutex, 1>;
+extern template class BasicEngine<std::shared_mutex, 1>;
+extern template class BasicEngine<std::mutex, 16>;
+extern template class BasicEngine<std::shared_mutex, 16>;
+extern template class BasicEngine<std::mutex, 64>;
+extern template class BasicEngine<std::shared_mutex, 64>;
 
 }  // namespace kv

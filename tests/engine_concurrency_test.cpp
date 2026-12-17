@@ -1,4 +1,4 @@
-// Multi-threaded tests for both Engine lock variants. Run them repeatedly
+// Multi-threaded tests for every Engine variant. Run them repeatedly
 // (--gtest_repeat=50) and under TSan: a race may only show up once in many runs.
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "engine_types.h"
 #include "kv/engine.h"
 
 namespace {
@@ -23,8 +24,7 @@ constexpr int kThreads = 8;
 
 template <class E>
 class EngineConcurrency : public ::testing::Test {};
-using EngineTypes = ::testing::Types<kv::Engine, kv::SharedEngine>;
-TYPED_TEST_SUITE(EngineConcurrency, EngineTypes);
+TYPED_TEST_SUITE(EngineConcurrency, AllEngines);
 
 // Each thread owns its own key range, so the final state is fully determined:
 // it must equal the union of every thread's private model.
@@ -185,4 +185,27 @@ TYPED_TEST(EngineConcurrency, PeriodicFlusherWithWriters) {
         EXPECT_EQ(reopened->get(key), value) << key;
     }
     fs::remove_all(dir);
+}
+
+// size() must be a snapshot: it locks all shards, so it never counts a key
+// moved between shards twice or misses it. One thread keeps exactly one or two
+// keys alive (put the next, then remove the previous) while another counts.
+TYPED_TEST(EngineConcurrency, SizeIsASnapshot) {
+    TypeParam engine;
+    engine.put("k0", "");
+    std::latch start(2);
+    std::thread writer([&] {
+        start.arrive_and_wait();
+        for (int i = 0; i < 5'000; ++i) {
+            engine.put("k" + std::to_string(i + 1), "");
+            engine.remove("k" + std::to_string(i));
+        }
+    });
+    start.arrive_and_wait();
+    for (int i = 0; i < 500; ++i) {
+        const std::size_t n = engine.size();
+        EXPECT_TRUE(n == 1 || n == 2) << n;
+    }
+    writer.join();
+    EXPECT_EQ(engine.size(), 1U);
 }

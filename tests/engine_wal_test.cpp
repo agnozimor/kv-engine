@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "engine_types.h"
 #include "kv/engine.h"
 #include "kv/log_format.h"
 
@@ -50,8 +51,7 @@ protected:
     fs::path dir_;
 };
 
-using EngineTypes = ::testing::Types<kv::Engine, kv::SharedEngine>;
-TYPED_TEST_SUITE(EngineWal, EngineTypes);
+TYPED_TEST_SUITE(EngineWal, AllEngines);
 
 }  // namespace
 

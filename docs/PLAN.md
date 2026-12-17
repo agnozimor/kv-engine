@@ -61,9 +61,9 @@ Durability modes
 
 ## Day 4 · Fri Dec 18 · Sharding and compaction
 Sharded locking
-- [ ] N shards (16 and 64), each with own `std::shared_mutex` and table; shard by key hash
-- [ ] One log + one log mutex; shard lock then log lock
-- [ ] Rerun all concurrency tests and crash test against sharded version
+- [x] N shards (16 and 64), each with own `std::shared_mutex` and table; shard by key hash — also built with `std::mutex`, since `shared_mutex` is slow on this VM
+- [x] One log + one log mutex; shard lock then log lock
+- [x] Rerun all concurrency tests and crash test against sharded version
 Compaction
 - [ ] `compact()`: write live keys to `log.tmp`, `fsync`, `rename` over old log, `fsync` the directory
 - [ ] Block writers during compaction (note in DESIGN.md that production would avoid this)
